@@ -5,34 +5,13 @@
 // whether to just show the first one or auto-rotate them as a carousel.
 // Order matters for safety: the new file is uploaded and appended to
 // megasafety_site_images.urls FIRST — this endpoint never deletes anything.
-const SUPABASE_ANON_KEY = "sb_publishable_BtphNzcv_YrDNwRul86J0g_DiCGznE1";
+import { requirePermission, forbidden } from "../../_lib/staff-auth.js";
+
 const MAX_PHOTOS = 6;
 const HOTSPOT_KEYS = new Set(["hero-mobile", "hero-desktop", "compra-hero"]);
 
-async function requireAdmin(request, env) {
-  const authHeader = request.headers.get("Authorization") || "";
-  const token = authHeader.replace(/^Bearer\s+/i, "");
-  if (!token) return null;
-
-  const userRes = await fetch(`${env.SUPABASE_URL}/auth/v1/user`, {
-    headers: { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${token}` },
-  });
-  if (!userRes.ok) return null;
-  const user = await userRes.json();
-
-  const adminRes = await fetch(
-    `${env.SUPABASE_URL}/rest/v1/megasafety_admins?user_id=eq.${user.id}&role=eq.admin&select=user_id`,
-    { headers: { apikey: env.SUPABASE_SERVICE_ROLE_KEY, Authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}` } }
-  );
-  const rows = await adminRes.json();
-  return Array.isArray(rows) && rows.length ? user : null;
-}
-
 export async function onRequestPost({ request, env }) {
-  const caller = await requireAdmin(request, env);
-  if (!caller) {
-    return new Response(JSON.stringify({ ok: false, error: "No autorizado" }), { status: 403 });
-  }
+  if (!(await requirePermission(request, env, "fotos"))) return forbidden();
 
   const form = await request.formData();
   const file = form.get("file");

@@ -9,6 +9,7 @@ import { insertQuote, insertQuoteItems } from "../../_lib/supabase.js";
 import { sendManualRfqToCustomer } from "../../_lib/email.js";
 import { buildRfqPdfBase64, buildQuotePdfBase64 } from "../../_lib/quote-pdf.js";
 import { buildQuoteSentEmailHtml } from "../../_lib/order-email.js";
+import { ivaOf, totals } from "../../_lib/pricing.js";
 
 const SUPABASE_ANON_KEY = "sb_publishable_BtphNzcv_YrDNwRul86J0g_DiCGznE1";
 
@@ -66,9 +67,7 @@ export async function onRequestPost({ request, env }) {
   let iva = 0;
   let total = 0;
   if (allPriced) {
-    subtotal = items.reduce((sum, item) => sum + item.unit_price * item.quantity, 0);
-    iva = Math.round(subtotal * 0.19);
-    total = subtotal + iva;
+    ({ subtotal, iva, total } = totals(items));
   }
 
   const quotePayload = {
@@ -98,6 +97,7 @@ export async function onRequestPost({ request, env }) {
       brand: item.brand || null,
       quantity: item.quantity,
       variant: item.variant || null,
+      iva_percent: ivaOf(item),
       ...(allPriced ? { unit_price: item.unit_price } : {}),
     }));
     await insertQuoteItems(env, itemRows);

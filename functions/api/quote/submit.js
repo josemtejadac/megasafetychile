@@ -1,12 +1,24 @@
 import { insertQuote, insertQuoteItems, markEmailSent } from "../../_lib/supabase.js";
 import { sendQuoteNotification } from "../../_lib/email.js";
 import { buildRfqPdfBase64 } from "../../_lib/quote-pdf.js";
+import { ivaOf } from "../../_lib/pricing.js";
 
 function badRequest(message) {
   return new Response(JSON.stringify({ ok: false, error: message }), {
     status: 400,
     headers: { "Content-Type": "application/json" },
   });
+}
+
+async function fetchIvaById(env, items) {
+  const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const ids = [...new Set(items.map((i) => i.id).filter((id) => uuidRe.test(id || "")))];
+  if (!ids.length) return {};
+  const res = await fetch(`${env.SUPABASE_URL}/rest/v1/megasafety_products?id=in.(${ids.join(",")})&select=id,iva_percent`, {
+    headers: { apikey: env.SUPABASE_SERVICE_ROLE_KEY, Authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}` },
+  });
+  if (!res.ok) return {};
+  return Object.fromEntries((await res.json()).map((p) => [p.id, p.iva_percent]));
 }
 
 export async function onRequestPost({ request, env }) {
@@ -62,6 +74,7 @@ export async function onRequestPost({ request, env }) {
   try {
     quote = await insertQuote(env, quotePayload);
 
+    const ivaById = await fetchIvaById(env, items);
     const itemRows = items.map((item) => ({
       quote_id: quote.id,
       category_id: item.category_id || null,
@@ -69,6 +82,7 @@ export async function onRequestPost({ request, env }) {
       brand: item.brand || null,
       quantity: item.quantity,
       variant: item.variant || null,
+      iva_percent: ivaOf({ iva_percent: ivaById[item.id] }),
     }));
     if (itemRows.length) await insertQuoteItems(env, itemRows);
 

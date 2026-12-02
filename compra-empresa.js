@@ -92,6 +92,9 @@ async function loadProducts() {
       certifications: p.certifications || [],
       price: p.price,
       discount_percent: p.discount_percent || 0,
+      iva_percent: p.iva_percent,
+      wholesale_price: p.wholesale_price,
+      wholesale_min_qty: p.wholesale_min_qty,
       image_url: p.image_url,
       image_urls: p.image_urls && p.image_urls.length ? p.image_urls : (p.image_url ? [p.image_url] : []),
       colors: p.colors || [],
@@ -103,6 +106,7 @@ async function loadProducts() {
   }
   renderChips();
   renderGrid();
+  renderCart();
 }
 
 function renderChips() {
@@ -238,13 +242,6 @@ function scrollChipIntoView(chip) {
   row.scrollLeft = chip.offsetLeft - row.offsetLeft - (row.clientWidth - chip.offsetWidth) / 2;
 }
 
-// The price actually charged (after any discount), or null when the
-// product has no set price yet ("Precio empresa según volumen").
-function effectivePrice(p) {
-  if (p.price == null) return null;
-  return p.discount_percent > 0 ? Math.round(p.price * (1 - p.discount_percent / 100)) : p.price;
-}
-
 // A product with a real price can be bought straight away (skips the
 // cotización/RFQ back-and-forth) — one with no price still needs staff to
 // quote it manually, so it stays "Agregar a cotización".
@@ -252,23 +249,65 @@ function addBtnLabel(p) {
   return p.price != null ? "Agregar al carrito" : "Agregar a cotización";
 }
 
-// Shared price markup for both the catalog card and the detail panel —
-// shows the crossed-out real price + discounted price + "-X%" badge when
-// a product has an active discount, otherwise the plain price (or the
-// "ask for quote" fallback when there's no price at all).
+const clp = (n) => "$" + Number(n).toLocaleString("es-CL");
+
+function taxNote(p) {
+  return MSPricing.ivaOf(p) > 0 ? "+ IVA" : "Exento de IVA";
+}
+
+// Shared price markup for both the catalog card and the detail panel. Prices
+// are shown net; the IVA is added in the cart (owner's choice).
 function priceHtml(p, cls) {
   if (p.price == null) {
     return `<p class="${cls}">Precio empresa según volumen</p>`;
   }
-  if (p.discount_percent > 0) {
-    const discounted = effectivePrice(p);
-    return `<p class="${cls} has-price has-discount">
+  const tax = `<span class="price-tax">${taxNote(p)}</span>`;
+  const main = p.discount_percent > 0
+    ? `<p class="${cls} has-price has-discount">
       <span class="price-discount-badge">-${p.discount_percent}%</span>
-      <span class="price-original">$${Number(p.price).toLocaleString("es-CL")}</span>
-      <span class="price-discounted">$${discounted.toLocaleString("es-CL")}</span>
-    </p>`;
+      <span class="price-original">${clp(p.price)}</span>
+      <span class="price-discounted">${clp(MSPricing.retailNet(p))}</span> ${tax}
+    </p>`
+    : `<p class="${cls} has-price">${clp(p.price)} ${tax}</p>`;
+  const wholesale = MSPricing.hasWholesale(p)
+    ? `<p class="price-wholesale"><strong>${clp(p.wholesale_price)}</strong> c/u desde ${p.wholesale_min_qty} un.</p>`
+    : "";
+  return `<div class="price-block">${main}${wholesale}</div>`;
+}
+
+// Detail panel: both tiers side by side, with the one that applies to the
+// chosen quantity highlighted.
+function detailPriceHtml(p) {
+  if (!MSPricing.hasWholesale(p)) return priceHtml(p, "detail-price");
+  const min = p.wholesale_min_qty;
+  const tier = (kind, title, range, net) => `
+    <div class="price-tier" data-tier="${kind}">
+      <span class="price-tier-title">${title}</span>
+      <span class="price-tier-price">${clp(net)} <small>c/u ${taxNote(p)}</small></span>
+      <span class="price-tier-range">${range}</span>
+    </div>`;
+  return `
+    <div class="price-tiers">
+      ${tier("retail", "Minorista", min === 2 ? "1 unidad" : `1 a ${min - 1} unidades`, MSPricing.retailNet(p))}
+      ${tier("wholesale", "Mayorista", `Desde ${min} unidades`, p.wholesale_price)}
+    </div>
+    <p class="price-tax">Precios netos. El IVA se suma en el carrito${p.discount_percent > 0 ? ` · minorista con ${p.discount_percent}% de descuento` : ""}.</p>
+    <p class="price-tier-note" id="price-tier-note"></p>`;
+}
+
+function updateDetailTier(p, qty) {
+  if (!MSPricing.hasWholesale(p)) return;
+  const wholesale = MSPricing.isWholesaleQty(p, qty);
+  detailBody.querySelectorAll(".price-tier").forEach((el) => {
+    el.classList.toggle("is-active", (el.dataset.tier === "wholesale") === wholesale);
+  });
+  const note = document.getElementById("price-tier-note");
+  if (wholesale) {
+    note.textContent = `Precio mayorista aplicado: ${qty} unidades por ${clp(MSPricing.unitNet(p, qty) * qty)} ${taxNote(p)}.`;
+  } else {
+    const missing = p.wholesale_min_qty - qty;
+    note.textContent = `Agrega ${missing} ${missing === 1 ? "unidad" : "unidades"} más y pagas precio mayorista.`;
   }
-  return `<p class="${cls} has-price">$${Number(p.price).toLocaleString("es-CL")}</p>`;
 }
 
 function renderGrid() {
@@ -552,6 +591,7 @@ function colorHex(name) {
 }
 
 async function openProductDetail(p) {
+  let detailQty = 1;
   const hasColors = p.colors && p.colors.length;
   const hasSizes = p.sizes && p.sizes.length;
   let variants = [];
@@ -673,7 +713,7 @@ async function openProductDetail(p) {
             : ""
         }
         ${variantsHtml}
-        ${priceHtml(p, "detail-price")}
+        ${detailPriceHtml(p)}
         <div class="detail-actions">
           <div class="qty-stepper" style="display:flex; align-items:center; border:1px solid var(--border); border-radius:8px; overflow:hidden;">
             <button type="button" class="qty-minus" aria-label="Restar" style="width:36px; height:40px; border:none; background:var(--bg-alt); color:var(--navy); font-size:1.2rem; cursor:pointer;">−</button>
@@ -721,12 +761,21 @@ async function openProductDetail(p) {
   const stock = currentStock();
   const outOfStock = stock === 0;
   const qtyInput = detailBody.querySelector(".qty-input");
+  qtyInput.value = detailQty; // choosing a color/talla re-renders the panel
+  const syncQty = () => {
+    detailQty = Math.max(1, parseInt(qtyInput.value, 10) || 1);
+    updateDetailTier(p, detailQty);
+  };
   detailBody.querySelector(".qty-minus")?.addEventListener("click", () => {
     qtyInput.value = Math.max(1, (parseInt(qtyInput.value, 10) || 1) - 1);
+    syncQty();
   });
   detailBody.querySelector(".qty-plus")?.addEventListener("click", () => {
     qtyInput.value = (parseInt(qtyInput.value, 10) || 1) + 1;
+    syncQty();
   });
+  qtyInput.addEventListener("input", syncQty);
+  syncQty();
   const addBtn = detailBody.querySelector(".add-btn");
   const stockNote = document.getElementById("variant-stock-note");
   if (stockNote) {
@@ -820,11 +869,29 @@ function addToCart(product, qty, variant) {
       brand: product.brand,
       variant: variant || null,
       quantity: qty,
-      unit_price: effectivePrice(product),
+      unit_price: MSPricing.unitNet(product, qty),
     });
   }
   saveCart(cart);
   renderCart();
+}
+
+// Net unit price for a line at today's catalog price. Colors/tallas of one
+// product add up towards its wholesale minimum (the checkout does the same).
+function cartProductQty(id) {
+  return cart.reduce((sum, i) => sum + (i.id === id ? i.quantity : 0), 0);
+}
+function cartUnitNet(item) {
+  if (item.unit_price == null) return null;
+  const p = products.find((x) => x.id === item.id);
+  return p ? MSPricing.unitNet(p, cartProductQty(item.id)) : item.unit_price;
+}
+function cartLines() {
+  return cart.map((i) => ({
+    unit_price: cartUnitNet(i),
+    quantity: i.quantity,
+    iva_percent: products.find((x) => x.id === i.id)?.iva_percent,
+  }));
 }
 
 function removeFromCart(lineId) {
@@ -843,7 +910,7 @@ function changeQty(lineId, qty) {
 // True once every line in the cart has a real catalog price — only then can
 // checkout skip straight to payment instead of going through a cotización.
 function cartAllPriced() {
-  return cart.length > 0 && cart.every((i) => i.unit_price != null);
+  return cart.length > 0 && cart.every((i) => cartUnitNet(i) != null);
 }
 
 // Only enforced on the direct-checkout path, where the total is known
@@ -851,10 +918,21 @@ function cartAllPriced() {
 // size, same as before.
 const MIN_PURCHASE = 15000;
 function cartSubtotal() {
-  return cart.reduce((sum, i) => sum + (i.unit_price || 0) * i.quantity, 0);
+  return MSPricing.totals(cartLines()).subtotal;
 }
 function cartMeetsMinimum() {
   return !cartAllPriced() || cartSubtotal() >= MIN_PURCHASE;
+}
+
+function cartLinePriceHtml(item) {
+  const net = cartUnitNet(item);
+  if (net == null) return "";
+  const p = products.find((x) => x.id === item.id);
+  const qty = cartProductQty(item.id);
+  let tag = "";
+  if (p && MSPricing.isWholesaleQty(p, qty)) tag = `<span class="cart-tier">Precio mayorista</span>`;
+  else if (p && MSPricing.hasWholesale(p)) tag = `<span class="cart-tier cart-tier--hint">Agrega ${p.wholesale_min_qty - qty} más y baja a ${clp(p.wholesale_price)} c/u</span>`;
+  return `<p class="cart-item-price">${clp(net)} c/u ${tag}</p>`;
 }
 
 function renderCart() {
@@ -875,11 +953,12 @@ function renderCart() {
   if (cartTotalEl) {
     if (belowMinimum) {
       const missing = MIN_PURCHASE - cartSubtotal();
-      cartTotalEl.textContent = `Compra mínima $${MIN_PURCHASE.toLocaleString("es-CL")} — te faltan $${missing.toLocaleString("es-CL")}`;
+      cartTotalEl.textContent = `Compra mínima ${clp(MIN_PURCHASE)} neto (sin IVA) — te faltan ${clp(missing)}`;
       cartTotalEl.className = "form-note is-error";
       cartTotalEl.hidden = false;
     } else if (allPriced) {
-      cartTotalEl.textContent = `Subtotal (sin IVA): $${cartSubtotal().toLocaleString("es-CL")}`;
+      const t = MSPricing.totals(cartLines());
+      cartTotalEl.innerHTML = `<span class="cart-sum"><span>Neto</span><span>${clp(t.subtotal)}</span></span><span class="cart-sum"><span>${MSPricing.ivaLabel(cartLines())}</span><span>${clp(t.iva)}</span></span><strong class="cart-sum cart-grand-total"><span>Total</span><span>${clp(t.total)}</span></strong>`;
       cartTotalEl.className = "form-note";
       cartTotalEl.hidden = false;
     } else {
@@ -895,6 +974,7 @@ function renderCart() {
       <div class="cart-item-info">
         <p class="cart-item-name">${item.product_name}${item.variant ? ` <span style="color:var(--ink-soft); font-weight:600;">(${item.variant})</span>` : ""}</p>
         <p class="cart-item-brand">${item.brand || ""} · ${CAT_LABEL[item.category_id] || ""}</p>
+        ${cartLinePriceHtml(item)}
       </div>
       <input type="number" class="cart-item-qty" min="1" value="${item.quantity}">
       <button class="cart-item-remove" aria-label="Eliminar">&times;</button>
@@ -1145,7 +1225,7 @@ form.addEventListener("submit", async (e) => {
 
   if (isDirectCheckout && !cartMeetsMinimum()) {
     const missing = MIN_PURCHASE - cartSubtotal();
-    formNote.textContent = `La compra mínima es de $${MIN_PURCHASE.toLocaleString("es-CL")} — te faltan $${missing.toLocaleString("es-CL")} en productos.`;
+    formNote.textContent = `La compra mínima es de ${clp(MIN_PURCHASE)} neto (sin IVA) — te faltan ${clp(missing)} en productos.`;
     formNote.className = "form-note is-error";
     return;
   }

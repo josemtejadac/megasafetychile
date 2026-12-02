@@ -4,6 +4,7 @@
 // payable quotation (the whole site works as "cotización con pago después").
 import { buildQuoteSentEmailHtml } from "../../_lib/order-email.js";
 import { buildQuotePdfBase64 } from "../../_lib/quote-pdf.js";
+import { totals } from "../../_lib/pricing.js";
 
 const SUPABASE_ANON_KEY = "sb_publishable_BtphNzcv_YrDNwRul86J0g_DiCGznE1";
 
@@ -71,9 +72,7 @@ export async function onRequestPost({ request, env }) {
   );
   const fullItems = await itemsRes.json();
 
-  const subtotal = fullItems.reduce((sum, it) => sum + (it.unit_price || 0) * (it.quantity || 0), 0);
-  const iva = Math.round(subtotal * 0.19);
-  const total = subtotal + iva;
+  const { subtotal, iva, total } = totals(fullItems);
 
   const quoteRes = await fetch(`${env.SUPABASE_URL}/rest/v1/megasafety_b2b_quotes?id=eq.${quote_id}`, {
     method: "PATCH",

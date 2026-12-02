@@ -651,3 +651,28 @@
   .lightbox-arrow--prev { left: 6px; }
   .lightbox-arrow--next { right: 6px; }
 }
+
+/* ---------- Prices: IVA note, wholesale line, detail tiers, cart ---------- */
+.price-block { display: flex; flex-direction: column; gap: 2px; }
+.price-block > p { margin: 0; }
+.price-tax { font-family: var(--font-body); font-size: 0.72rem; font-weight: 500; color: var(--ink-soft); margin: 0; }
+.price-wholesale { margin: 4px 0 0 !important; align-self: flex-start; background: #fff7e0; border: 1px solid #f5d27a; border-radius: 8px; padding: 4px 8px; font-size: 0.78rem; line-height: 1.3; color: var(--ink); }
+.price-wholesale strong { color: var(--navy); }
+.price-tiers { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.price-tier { display: flex; flex-direction: column; gap: 1px; border: 2px solid var(--border); border-radius: 12px; padding: 10px 12px; min-width: 0; }
+.price-tier.is-active { border-color: var(--gold); background: #fffaf0; }
+.price-tier-title { font-size: 0.72rem; font-weight: 800; letter-spacing: 0.05em; text-transform: uppercase; color: var(--ink-soft); }
+.price-tier-price { font-family: var(--font-head); font-size: 1.5rem; font-weight: 800; color: var(--navy); line-height: 1.15; }
+.price-tier-price small { font-size: 0.8rem; font-weight: 600; }
+.price-tier-range { font-size: 0.8rem; font-weight: 600; color: var(--ink); }
+.price-tier-note { margin: 6px 0 0; font-size: 0.84rem; font-weight: 600; color: #7a5300; min-height: 1.2em; }
+.cart-item-price { margin: 2px 0 0; font-size: 0.82rem; font-weight: 700; color: var(--navy); }
+.cart-tier { display: inline-block; margin-left: 4px; padding: 1px 8px; border-radius: 999px; background: #dcfce7; color: #166534; font-size: 0.7rem; font-weight: 700; }
+.cart-tier--hint { margin-left: 0; display: block; padding: 0; background: none; color: #7a5300; font-weight: 600; font-size: 0.74rem; }
+.cart-sum { display: flex; justify-content: space-between; gap: 12px; }
+.cart-grand-total { margin-top: 4px; padding-top: 6px; border-top: 1px solid var(--border); font-size: 1.1rem; color: var(--navy); }
+@media (max-width: 900px) {
+  .product-card .price-block { margin-top: auto; }
+  .product-card .price-block .product-price-note { margin-top: 0; }
+  .price-wholesale { font-size: 0.72rem; padding: 3px 6px; }
+}

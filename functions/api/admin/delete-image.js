@@ -1,34 +1,16 @@
 // Removes one photo from a product's gallery (image_urls) and keeps
 // image_url (the "cover" photo every other part of the site reads) in
 // sync with whatever is left at position 0.
-const SUPABASE_ANON_KEY = "sb_publishable_BtphNzcv_YrDNwRul86J0g_DiCGznE1";
+import { requirePermission, forbidden } from "../../_lib/staff-auth.js";
 
 export async function onRequestPost({ request, env }) {
-  const authHeader = request.headers.get("Authorization") || "";
-  const token = authHeader.replace(/^Bearer\s+/i, "");
-  if (!token) {
-    return new Response(JSON.stringify({ ok: false, error: "No autorizado" }), { status: 401 });
-  }
-
-  const userRes = await fetch(`${env.SUPABASE_URL}/auth/v1/user`, {
-    headers: { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${token}` },
-  });
-  if (!userRes.ok) {
-    return new Response(JSON.stringify({ ok: false, error: "Sesión inválida" }), { status: 401 });
-  }
-  const user = await userRes.json();
+  if (!(await requirePermission(request, env, "productos"))) return forbidden();
 
   const sbHeaders = {
     apikey: env.SUPABASE_SERVICE_ROLE_KEY,
     Authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`,
     "Content-Type": "application/json",
   };
-
-  const adminRes = await fetch(`${env.SUPABASE_URL}/rest/v1/megasafety_admins?user_id=eq.${user.id}&select=user_id`, { headers: sbHeaders });
-  const adminRows = await adminRes.json();
-  if (!Array.isArray(adminRows) || adminRows.length === 0) {
-    return new Response(JSON.stringify({ ok: false, error: "No tienes permisos de administrador" }), { status: 403 });
-  }
 
   const { product_id, image_url } = await request.json().catch(() => ({}));
   if (!product_id || !image_url) {

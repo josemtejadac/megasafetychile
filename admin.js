@@ -256,7 +256,20 @@ const logoutBtn = document.getElementById("logout-btn");
 const loginForm = document.getElementById("login-form");
 const loginNote = document.getElementById("login-note");
 
-let currentStaff = null; // { user_id, name, role, commission_rate }
+let currentStaff = null; // { user_id, name, role, commission_rate, permissions }
+
+// Same keys as the check constraint on megasafety_admins.permissions and
+// private.megasafety_can(); hiding things here is only cosmetic — the
+// database and the Functions enforce it.
+const PERMISSIONS = [
+  ["productos", "Productos y categorías"],
+  ["ventas", "Ver reporte de ventas"],
+  ["fotos", "Fotos del sitio"],
+  ["eliminar_cotizaciones", "Eliminar cotizaciones"],
+];
+function can(permission) {
+  return currentStaff?.role === "admin" || (currentStaff?.permissions || []).includes(permission);
+}
 
 async function showAppropriateView() {
   const { data: { session } } = await sbClient.auth.getSession();
@@ -269,7 +282,7 @@ async function showAppropriateView() {
 
   const { data: adminRow, error } = await sbClient
     .from("megasafety_admins")
-    .select("user_id, name, role, commission_rate")
+    .select("user_id, name, role, commission_rate, permissions")
     .eq("user_id", session.user.id)
     .maybeSingle();
 
@@ -291,8 +304,10 @@ async function showAppropriateView() {
   document.getElementById("admin-welcome").textContent =
     `Hola, ${adminRow.name || session.user.email} (${adminRow.role === "admin" ? "Administrador" : "Vendedor"})`;
   document.getElementById("tab-equipo").hidden = adminRow.role !== "admin";
-  document.getElementById("tab-fotos").hidden = adminRow.role !== "admin";
-  document.getElementById("tab-ventas").hidden = adminRow.role !== "admin";
+  document.getElementById("tab-fotos").hidden = !can("fotos");
+  document.getElementById("tab-ventas").hidden = !can("ventas");
+  document.getElementById("new-product-btn").hidden = !can("productos");
+  document.getElementById("manage-categories-btn").hidden = !can("productos");
 
   setupTabs();
   // A vendedor logging in right after an admin on the same page must not be
@@ -302,6 +317,7 @@ async function showAppropriateView() {
   }
   loadQuotes();
   subscribeToQuoteUpdates();
+  if (allProducts.length) loadProducts();
 }
 
 // Live updates: any insert/update on quotes or their items (a new RFQ coming
@@ -481,6 +497,16 @@ function showMoreAdminProducts() {
 
 document.getElementById("admin-load-more-btn").addEventListener("click", showMoreAdminProducts);
 
+function priceCellHtml(p) {
+  if (p.price == null) return "Solicitar cotización";
+  const money = (n) => "$" + Number(n).toLocaleString("es-CL");
+  const iva = MSPricing.ivaOf(p);
+  const wholesale = p.wholesale_price
+    ? `<small>Mayorista: ${money(p.wholesale_price)} desde ${p.wholesale_min_qty} un.</small>`
+    : "";
+  return `${money(p.price)}<small>Con IVA ${iva}%: ${money(MSPricing.withIva(p.price, iva))}</small>${wholesale}`;
+}
+
 function createProductRow(p) {
     const tr = document.createElement("tr");
     if (!p.active) tr.className = "admin-row-inactive";
@@ -496,11 +522,11 @@ function createProductRow(p) {
       <td>${p.brand || "-"}</td>
       <td>${CATEGORY_LABELS[p.category_id] || p.category_id}${p.subcategory ? `<br><span style="color:var(--ink-soft); font-size:0.8rem;">${p.subcategory}</span>` : ""}</td>
       <td class="price-cell ${p.price == null ? "is-quote" : ""}">${
-        p.price == null ? "Solicitar cotización" : "$" + Number(p.price).toLocaleString("es-CL")
+        priceCellHtml(p)
       }</td>
-      <td><button class="row-edit-btn" type="button">Editar</button></td>
+      <td>${can("productos") ? `<button class="row-edit-btn" type="button">Editar</button>` : ""}</td>
     `;
-    tr.querySelector(".row-edit-btn").addEventListener("click", () => openProductForm(p));
+    tr.querySelector(".row-edit-btn")?.addEventListener("click", () => openProductForm(p));
     return tr;
 }
 
@@ -592,20 +618,127 @@ const productNote = document.getElementById("product-note");
 const productPanelTitle = document.getElementById("product-panel-title");
 const deleteBtn = document.getElementById("delete-product-btn");
 
-// ---------- Discount / "oferta del mes" live preview ----------
-function updateDiscountPreview() {
-  const preview = document.getElementById("discount-preview");
-  const price = Number(productForm.elements.price.value);
-  const pct = Number(productForm.elements.discount_percent.value) || 0;
-  if (!price || pct <= 0) {
-    preview.textContent = "";
+// ---------- Prices: net/IVA/gross + wholesale ----------
+// Net is what gets stored and "Con IVA" mirrors it (either can be typed).
+const priceEls = {
+  iva: document.getElementById("iva-input"),
+  net: document.getElementById("price-input"),
+  gross: document.getElementById("price-gross-input"),
+  toggle: document.getElementById("wholesale-toggle"),
+  fields: document.getElementById("wholesale-fields"),
+  wNet: document.getElementById("wholesale-price-input"),
+  wGross: document.getElementById("wholesale-gross-input"),
+  wMin: document.getElementById("wholesale-min-input"),
+  discount: document.getElementById("discount-input"),
+  preview: document.getElementById("price-preview"),
+};
+const formatClp = (n) => (n == null ? "" : Number(n).toLocaleString("es-CL"));
+
+function formIva() {
+  const text = priceEls.iva.value.trim().replace(",", ".").replace("%", "");
+  if (text === "") return MSPricing.DEFAULT_IVA;
+  const n = Number(text);
+  return Number.isFinite(n) && n >= 0 && n <= 100 ? n : null;
+}
+
+function readPriceForm() {
+  const price = MSPricing.parseClp(priceEls.net.value);
+  const iva = formIva();
+  const wholesaleOn = priceEls.toggle.checked;
+  const wholesale = wholesaleOn ? MSPricing.parseClp(priceEls.wNet.value) : null;
+  const minQty = wholesaleOn ? Number(priceEls.wMin.value.replace(/\D/g, "")) || null : null;
+  const discount = Number(priceEls.discount.value) || 0;
+  let error = "";
+  if (iva === null) error = "El IVA debe ser un número entre 0 y 100.";
+  else if (price === 0) error = "El precio no puede ser 0. Déjalo vacío para que diga \"Solicitar cotización\".";
+  else if (wholesaleOn && price === null) error = "Para usar precio mayorista, escribe también el precio minorista.";
+  else if (wholesaleOn && !wholesale) error = "Escribe el precio mayorista (o desmarca la casilla).";
+  else if (wholesaleOn && !(minQty >= 2)) error = "Indica desde cuántas unidades aplica el precio mayorista (2 o más).";
+  else if (wholesaleOn && wholesale >= price) error = "El precio mayorista debe ser menor que el minorista.";
+  return {
+    error,
+    data: { price, iva_percent: iva, wholesale_price: wholesale, wholesale_min_qty: minQty },
+    discount,
+  };
+}
+
+function updatePricePreview() {
+  const { error, data, discount } = readPriceForm();
+  priceEls.fields.hidden = !priceEls.toggle.checked;
+  document.querySelectorAll("#wholesale-min-chips button").forEach((b) => b.classList.toggle("is-active", Number(b.dataset.qty) === data.wholesale_min_qty));
+  const box = priceEls.preview;
+  if (data.price === null && !priceEls.toggle.checked && !error) {
+    box.hidden = true;
     return;
   }
-  const discounted = Math.round(price * (1 - pct / 100));
-  preview.textContent = `Precio real: $${price.toLocaleString("es-CL")} → Con ${pct}% de descuento: $${discounted.toLocaleString("es-CL")}`;
+  box.hidden = false;
+  box.classList.toggle("is-error", Boolean(error));
+  if (error) {
+    box.textContent = error;
+    return;
+  }
+  const p = { ...data, discount_percent: discount };
+  const money = (n) => "$" + formatClp(n);
+  const line = (range, net) => `${range}: <strong>${money(net)} + IVA</strong> c/u <span class="price-preview-gross">(en el carrito ${money(MSPricing.withIva(net, data.iva_percent))})</span>`;
+  const retail = MSPricing.retailNet(p);
+  let html = `<strong>Así lo verá el cliente:</strong><br>`;
+  if (MSPricing.hasWholesale(p)) {
+    const min = data.wholesale_min_qty;
+    const pct = Math.round((1 - data.wholesale_price / retail) * 100);
+    html += `${line(min === 2 ? "1 unidad" : `1 a ${min - 1} unidades`, retail)}<br>${line(`Desde ${min} unidades`, data.wholesale_price)} — ${pct}% menos`;
+  } else {
+    html += line("Por unidad", retail);
+    if (data.wholesale_price) html += `<br>Con el descuento actual el precio minorista ya es menor que el mayorista, así que el mayorista no se mostrará.`;
+  }
+  if (discount > 0) html += `<br>Incluye ${discount}% de descuento (antes ${money(data.price)}).`;
+  box.innerHTML = html;
 }
-productForm.elements.price?.addEventListener("input", updateDiscountPreview);
-productForm.elements.discount_percent?.addEventListener("input", updateDiscountPreview);
+
+function syncGross(netEl, grossEl) {
+  const net = MSPricing.parseClp(netEl.value);
+  const iva = formIva();
+  grossEl.value = net === null || iva === null ? "" : formatClp(MSPricing.withIva(net, iva));
+}
+function syncNet(netEl, grossEl) {
+  const gross = MSPricing.parseClp(grossEl.value);
+  const iva = formIva();
+  netEl.value = gross === null || iva === null ? "" : formatClp(MSPricing.withoutIva(gross, iva));
+}
+[[priceEls.net, priceEls.gross], [priceEls.wNet, priceEls.wGross]].forEach(([netEl, grossEl]) => {
+  netEl.addEventListener("input", () => { syncGross(netEl, grossEl); updatePricePreview(); });
+  grossEl.addEventListener("input", () => { syncNet(netEl, grossEl); updatePricePreview(); });
+  // On leaving the field, show exactly what will be stored and charged.
+  const tidy = () => {
+    netEl.value = formatClp(MSPricing.parseClp(netEl.value));
+    syncGross(netEl, grossEl);
+    updatePricePreview();
+  };
+  netEl.addEventListener("change", tidy);
+  grossEl.addEventListener("change", tidy);
+});
+priceEls.iva.addEventListener("input", () => {
+  syncGross(priceEls.net, priceEls.gross);
+  syncGross(priceEls.wNet, priceEls.wGross);
+  updatePricePreview();
+});
+[priceEls.toggle, priceEls.wMin, priceEls.discount].forEach((el) => el.addEventListener("input", updatePricePreview));
+document.getElementById("wholesale-min-chips").addEventListener("click", (e) => {
+  const btn = e.target.closest("button[data-qty]");
+  if (!btn) return;
+  priceEls.wMin.value = btn.dataset.qty;
+  updatePricePreview();
+});
+
+function fillPriceForm(p) {
+  priceEls.iva.value = p ? String(MSPricing.ivaOf(p)) : String(MSPricing.DEFAULT_IVA);
+  priceEls.net.value = formatClp(p?.price);
+  priceEls.toggle.checked = Boolean(p?.wholesale_price);
+  priceEls.wNet.value = formatClp(p?.wholesale_price);
+  priceEls.wMin.value = p?.wholesale_min_qty || "";
+  syncGross(priceEls.net, priceEls.gross);
+  syncGross(priceEls.wNet, priceEls.wGross);
+  updatePricePreview();
+}
 
 function openProductPanel() {
   productPanel.classList.add("is-open");
@@ -1047,7 +1180,7 @@ document.getElementById("new-product-btn").addEventListener("click", () => {
   docHint.textContent = "";
   document.getElementById("variants-section").hidden = true;
   populateSubcategoryOptions(productForm.elements.category_id.value, "");
-  updateDiscountPreview();
+  fillPriceForm(null);
   openProductPanel();
 });
 
@@ -1061,12 +1194,11 @@ function openProductForm(p) {
   populateSubcategoryOptions(p.category_id, p.subcategory || "");
   productForm.elements.description.value = p.description || "";
   productForm.elements.certifications.value = (p.certifications || []).join(", ");
-  productForm.elements.price.value = p.price == null ? "" : p.price;
   productForm.elements.sort_order.value = p.sort_order || 0;
   productForm.elements.active.checked = p.active;
   productForm.elements.is_featured.checked = !!p.is_featured;
   productForm.elements.discount_percent.value = p.discount_percent || 0;
-  updateDiscountPreview();
+  fillPriceForm(p);
   productPanelTitle.textContent = "Editar producto";
   deleteBtn.hidden = false;
   setPhotoGallery(p.id, p.image_urls && p.image_urls.length ? p.image_urls : (p.image_url ? [p.image_url] : []));
@@ -1085,7 +1217,13 @@ productForm.addEventListener("submit", async (e) => {
   e.preventDefault();
   const fd = new FormData(productForm);
   const id = fd.get("id");
-  const priceRaw = fd.get("price");
+  const prices = readPriceForm();
+  if (prices.error) {
+    productNote.textContent = prices.error;
+    productNote.className = "form-note is-error";
+    priceEls.preview.scrollIntoView({ behavior: "smooth", block: "center" });
+    return;
+  }
   const certsRaw = fd.get("certifications") || "";
 
   const payload = {
@@ -1099,7 +1237,7 @@ productForm.addEventListener("submit", async (e) => {
       .split(",")
       .map((c) => c.trim())
       .filter(Boolean),
-    price: priceRaw === "" ? null : Number(priceRaw),
+    ...prices.data,
     sort_order: Number(fd.get("sort_order")) || 0,
     active: fd.get("active") === "on",
     is_featured: fd.get("is_featured") === "on",
@@ -1510,6 +1648,11 @@ function clpShort(n) {
 }
 const saleDate = (q) => q.sold_at || q.paid_at || q.created_at;
 const saleAmount = (q) => q.sale_amount ?? q.total ?? 0;
+// Mirrors private.megasafety_sale_net: /1.19 unless the quote has another IVA.
+function saleNet(q) {
+  const flat = q.iva == null || q.iva === Math.round((q.subtotal * 19) / 100);
+  return !flat && q.total > 0 && q.subtotal > 0 ? (saleAmount(q) * q.subtotal) / q.total : saleAmount(q) / 1.19;
+}
 function monthKeyOf(date) {
   const d = new Date(date);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
@@ -1565,7 +1708,7 @@ function renderVentas() {
   const total = period.reduce((s, q) => s + saleAmount(q), 0);
   const commission = period.reduce((s, q) => s + (q.commission_amount || 0), 0);
   document.getElementById("vstat-total").textContent = clp(total);
-  document.getElementById("vstat-neto").textContent = clp(total / 1.19);
+  document.getElementById("vstat-neto").textContent = clp(period.reduce((s, q) => s + saleNet(q), 0));
   document.getElementById("vstat-count").textContent = period.length;
   document.getElementById("vstat-ticket").textContent = clp(period.length ? total / period.length : 0);
   document.getElementById("vstat-comision").textContent = clp(commission);
@@ -1718,7 +1861,7 @@ document.getElementById("ventas-csv-btn")?.addEventListener("click", () => {
     q.rut,
     sellerName(q.claimed_by),
     Math.round(saleAmount(q)),
-    Math.round(saleAmount(q) / 1.19),
+    Math.round(saleNet(q)),
     q.commission_amount || 0,
   ]);
   // Semicolons + BOM so Excel in Spanish opens it with proper columns and accents.
@@ -1803,7 +1946,6 @@ async function openQuoteDetail(q) {
   const items = q.megasafety_b2b_quote_items || [];
   const canClaim = !q.claimed_by;
   const isMine = q.claimed_by === currentStaff?.user_id;
-  const isAdmin = currentStaff?.role === "admin";
   const canPrice = q.status !== "pagada";
 
   // Any staff member can pick who actually made the sale (the owner allows
@@ -1826,7 +1968,7 @@ async function openQuoteDetail(q) {
       (i) => `
       <div class="price-row" style="display:flex; align-items:center; gap:10px; margin-bottom:6px;">
         <span style="flex:1; font-size:0.88rem;">${i.quantity} x ${escapeHtml(i.product_name)}${i.brand ? ` (${escapeHtml(i.brand)})` : ""}${i.variant ? ` <strong>[${escapeHtml(i.variant)}]</strong>` : ""}</span>
-        <input type="number" min="0" class="item-price-input" data-item-id="${i.id}" data-qty="${i.quantity}" value="${i.unit_price || ""}" placeholder="Precio unit." style="width:120px;" ${!canPrice ? "disabled" : ""}>
+        <input type="number" min="0" class="item-price-input" data-item-id="${i.id}" data-qty="${i.quantity}" data-iva="${MSPricing.ivaOf(i)}" value="${i.unit_price || ""}" placeholder="Precio unit." style="width:120px;" ${!canPrice ? "disabled" : ""}>
         ${canPrice ? `<button type="button" class="remove-item-btn" data-item-id="${i.id}" title="Quitar producto" style="background:none; border:none; color:#b91c1c; font-size:1.1rem; cursor:pointer; padding:0 4px;">✕</button>` : ""}
       </div>`
     )
@@ -1921,7 +2063,7 @@ async function openQuoteDetail(q) {
     </div>
     <div class="quote-detail-section" style="display:flex; gap:10px; flex-wrap:wrap;">
       <button class="btn btn--outline" id="download-pdf-btn" type="button">Descargar PDF</button>
-      ${isAdmin ? `<button class="btn btn--outline" id="delete-quote-btn" type="button" style="color:#b91c1c; border-color:#b91c1c;">Eliminar cotización</button>` : ""}
+      ${can("eliminar_cotizaciones") ? `<button class="btn btn--outline" id="delete-quote-btn" type="button" style="color:#b91c1c; border-color:#b91c1c;">Eliminar cotización</button>` : ""}
       ${(() => {
         const daysPassed = businessDaysSince(q.created_at);
         const phone = normalizeChileanPhone(q.telefono);
@@ -1939,14 +2081,12 @@ async function openQuoteDetail(q) {
   function updateLiveTotalPreview() {
     const preview = document.getElementById("live-total-preview");
     if (!preview) return;
-    let subtotal = 0;
-    quotePanelBody.querySelectorAll(".item-price-input").forEach((input) => {
-      const price = Number(input.value) || 0;
-      const qty = Number(input.dataset.qty) || 0;
-      subtotal += price * qty;
-    });
-    const iva = Math.round(subtotal * 0.19);
-    const total = subtotal + iva;
+    const lines = [...quotePanelBody.querySelectorAll(".item-price-input")].map((input) => ({
+      unit_price: Number(input.value) || 0,
+      quantity: Number(input.dataset.qty) || 0,
+      iva_percent: input.dataset.iva,
+    }));
+    const { subtotal, iva, total } = MSPricing.totals(lines);
     preview.textContent = `Total estimado: $${total.toLocaleString("es-CL")} (subtotal $${subtotal.toLocaleString("es-CL")} + IVA $${iva.toLocaleString("es-CL")})`;
   }
   quotePanelBody.querySelectorAll(".item-price-input").forEach((input) => {
@@ -1989,7 +2129,7 @@ async function openQuoteDetail(q) {
     const res = await fetch("/api/quote/add-item", {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ quote_id: q.id, product_name: name, brand: brand || null, quantity: qty, category_id: q.megasafety_b2b_quote_items?.[0]?.category_id || null }),
+      body: JSON.stringify({ quote_id: q.id, product_name: name, brand: brand || null, quantity: qty, category_id: q.megasafety_b2b_quote_items?.[0]?.category_id || null, iva_percent: MSPricing.ivaOf(allProducts.find((p) => p.name.toLowerCase() === name.toLowerCase())) }),
     });
     const data = await res.json();
     if (!data.ok) {
@@ -2219,6 +2359,16 @@ document.addEventListener("click", (e) => {
 
 const manualQuoteTotalEl = document.getElementById("manual-quote-total");
 
+// Offers the store's net price for that quantity (retail or wholesale). Never
+// filled in by itself: a fully priced manual quote is emailed on save.
+function catalogPriceButton(it, idx) {
+  if (!it.catalog) return "";
+  const net = MSPricing.unitNet(it.catalog, it.quantity);
+  if (net === null || net === it.unit_price) return "";
+  const kind = MSPricing.isWholesaleQty(it.catalog, it.quantity) ? "mayorista" : "minorista";
+  return `<button type="button" class="manual-item-use-price row-edit-btn" data-idx="${idx}" data-price="${net}" title="Usar el precio neto del catálogo">Usar $${net.toLocaleString("es-CL")} ${kind}</button>`;
+}
+
 function renderManualQuoteItems() {
   if (!manualQuoteItems.length) {
     manualQuoteItemsEl.innerHTML = `<p style="color:var(--ink-soft); font-size:0.85rem; margin:0;">Sin productos agregados todavía.</p>`;
@@ -2231,10 +2381,17 @@ function renderManualQuoteItems() {
       <div style="display:flex; align-items:center; gap:10px; margin-bottom:6px;">
         <span style="flex:1; font-size:0.88rem;">${it.quantity} x ${it.product_name}${it.brand ? ` (${it.brand})` : ""}</span>
         <input type="number" min="0" class="manual-item-price-input" data-idx="${idx}" value="${it.unit_price ?? ""}" placeholder="Precio unit." style="width:110px; padding:6px 8px; border:1px solid var(--border); border-radius:6px;">
+        ${catalogPriceButton(it, idx)}
         <button type="button" class="manual-item-remove" data-idx="${idx}" style="background:none; border:none; color:#b91c1c; font-size:1.1rem; cursor:pointer; padding:0 4px;">✕</button>
       </div>`
     )
     .join("");
+  manualQuoteItemsEl.querySelectorAll(".manual-item-use-price").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      manualQuoteItems[Number(btn.dataset.idx)].unit_price = Number(btn.dataset.price);
+      renderManualQuoteItems();
+    });
+  });
   manualQuoteItemsEl.querySelectorAll(".manual-item-remove").forEach((btn) => {
     btn.addEventListener("click", () => {
       manualQuoteItems.splice(Number(btn.dataset.idx), 1);
@@ -2262,9 +2419,7 @@ function updateManualQuoteTotal() {
     manualQuoteTotalEl.style.fontWeight = "500";
     return;
   }
-  const subtotal = manualQuoteItems.reduce((sum, it) => sum + it.unit_price * it.quantity, 0);
-  const iva = Math.round(subtotal * 0.19);
-  const total = subtotal + iva;
+  const { subtotal, iva, total } = MSPricing.totals(manualQuoteItems);
   manualQuoteTotalEl.textContent = `Total: $${total.toLocaleString("es-CL")} (subtotal $${subtotal.toLocaleString("es-CL")} + IVA $${iva.toLocaleString("es-CL")})`;
   manualQuoteTotalEl.style.color = "var(--navy)";
   manualQuoteTotalEl.style.fontWeight = "700";
@@ -2290,6 +2445,8 @@ document.getElementById("manual-item-add-btn").addEventListener("click", () => {
     brand: brand || match?.brand || null,
     quantity: qty,
     category_id: match?.category_id || null,
+    iva_percent: MSPricing.ivaOf(match),
+    catalog: match || null,
     unit_price: price,
   });
   nameInput.value = "";
@@ -2348,7 +2505,7 @@ function renderProductPickerList(term) {
       <div style="display:flex; align-items:center; gap:10px; padding:8px; border:1px solid var(--border); border-radius:10px;">
         <div style="flex:1; min-width:0;">
           <p style="margin:0; font-weight:700; font-size:0.9rem; color:var(--navy);">${p.name}</p>
-          <p style="margin:0; font-size:0.78rem; color:var(--ink-soft);">${p.brand || "-"}${p.sku ? ` · SKU ${p.sku}` : ""}</p>
+          <p style="margin:0; font-size:0.78rem; color:var(--ink-soft);">${p.brand || "-"}${p.sku ? ` · SKU ${p.sku}` : ""}${p.price != null ? ` · Neto $${formatClp(p.price)}${MSPricing.hasWholesale(p) ? ` (desde ${p.wholesale_min_qty}: $${formatClp(p.wholesale_price)})` : ""}` : ""}</p>
         </div>
         <input type="number" min="1" value="1" class="picker-qty" data-id="${p.id}" style="width:60px; padding:6px; border:1px solid var(--border); border-radius:6px;">
         <button type="button" class="btn btn--outline picker-add-btn" data-id="${p.id}" style="white-space:nowrap;">+ Agregar</button>
@@ -2367,6 +2524,8 @@ function renderProductPickerList(term) {
         brand: product.brand || null,
         quantity: qty,
         category_id: product.category_id || null,
+        iva_percent: MSPricing.ivaOf(product),
+        catalog: product,
       });
       renderManualQuoteItems();
       btn.textContent = "✓ Agregado";
@@ -2415,7 +2574,7 @@ manualQuoteForm.addEventListener("submit", async (e) => {
     const res = await fetch("/api/quote/create-manual", {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ empresa, items: manualQuoteItems }),
+      body: JSON.stringify({ empresa, items: manualQuoteItems.map(({ catalog, ...item }) => item) }),
     });
     const data = await res.json();
     if (!data.ok) {
@@ -2462,6 +2621,33 @@ async function getLastPeriodEnd() {
   return data && data.length ? data[0].period_end : null;
 }
 
+function permissionsCellHtml(s) {
+  if (s.role === "admin") return `<span style="font-size:0.82rem; color:var(--ink-soft);">Todos (admin)</span>`;
+  return `<div class="perm-list">${PERMISSIONS.map(
+    ([key, label]) => `<label><input type="checkbox" value="${key}" ${(s.permissions || []).includes(key) ? "checked" : ""}> ${label}</label>`
+  ).join("")}<span class="perm-saved"></span></div>`;
+}
+
+async function savePermissions(tr, s, changedBox) {
+  const boxes = [...tr.querySelectorAll(".perm-list input")];
+  const status = tr.querySelector(".perm-saved");
+  const permissions = boxes.filter((b) => b.checked).map((b) => b.value);
+  boxes.forEach((b) => (b.disabled = true));
+  status.className = "perm-saved";
+  status.textContent = "Guardando...";
+  // .select() so a row blocked by the database (0 rows, no error) is noticed.
+  const { data, error } = await sbClient.from("megasafety_admins").update({ permissions }).eq("user_id", s.user_id).select("permissions");
+  boxes.forEach((b) => (b.disabled = false));
+  if (error || !data?.length) {
+    changedBox.checked = !changedBox.checked;
+    status.className = "perm-saved is-error";
+    status.textContent = "No se pudo guardar" + (error ? ": " + error.message : ".");
+    return;
+  }
+  s.permissions = data[0].permissions;
+  status.textContent = "Guardado. Lo verá al recargar su panel.";
+}
+
 async function loadStaff() {
   const { data, error } = await sbClient
     .from("megasafety_admins")
@@ -2505,6 +2691,7 @@ async function loadStaff() {
       <td><input type="number" min="0" max="100" step="0.1" value="${s.commission_rate}" class="staff-rate-input" style="width:70px; padding:6px; border:1px solid var(--border); border-radius:6px;"></td>
       <td>$${totals.sold.toLocaleString("es-CL")}</td>
       <td>$${totals.commission.toLocaleString("es-CL")}</td>
+      <td>${permissionsCellHtml(s)}</td>
       <td><span class="status-dot ${s.active ? "" : "is-off"}"></span></td>
       <td style="display:flex; gap:6px; flex-wrap:wrap;">
         <button class="row-edit-btn save-rate-btn" type="button">Guardar</button>
@@ -2513,6 +2700,9 @@ async function loadStaff() {
         ${s.user_id === currentStaff?.user_id ? "" : `<button class="row-edit-btn delete-staff-btn" type="button">Eliminar</button>`}
       </td>
     `;
+    tr.querySelectorAll(".perm-list input").forEach((box) => {
+      box.addEventListener("change", () => savePermissions(tr, s, box));
+    });
     tr.querySelector(".edit-name-btn").addEventListener("click", async () => {
       const newName = prompt(`Nuevo nombre para ${s.name || s.rut}:`, s.name || "");
       if (newName === null) return;

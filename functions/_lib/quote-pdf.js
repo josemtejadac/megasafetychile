@@ -1,4 +1,5 @@
 import { buildInvoicePdf, bytesToBase64 } from "./pdf.js";
+import { ivaLabel } from "./pricing.js";
 
 const LOGO_PDF_PATH = "/assets/img/logo-pdf.jpg";
 const LOGO_PDF_WIDTH = 530;
@@ -244,7 +245,7 @@ export async function buildQuotePdfBase64(quote, items, origin) {
   y -= 10;
   const totalsRows = [
     ["Subtotal", quote.subtotal],
-    ["IVA (19%)", quote.iva],
+    [ivaLabel(items), quote.iva],
   ];
   totalsRows.forEach(([label, val]) => {
     ops.push({ type: "text", text: label, x: colUnit - 30, y: y - 12, size: 10, color: gray });

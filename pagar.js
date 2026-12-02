@@ -62,6 +62,7 @@ function renderQuote(q, items) {
     .join("");
 
   document.getElementById("pagar-total").textContent = priced ? `Total: ${money(q.total)}` : "";
+  document.getElementById("pagar-tax").textContent = priced ? `Neto ${money(q.subtotal)} + IVA ${money(q.iva)}` : "";
 
   const actions = document.getElementById("pagar-actions");
   const payBtn = document.getElementById("pagar-pay-btn");

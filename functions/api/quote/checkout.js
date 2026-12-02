@@ -9,6 +9,7 @@
 import { insertQuote, insertQuoteItems } from "../../_lib/supabase.js";
 import { buildQuotePdfBase64 } from "../../_lib/quote-pdf.js";
 import { buildQuoteSentEmailHtml } from "../../_lib/order-email.js";
+import { ivaOf, unitNet, totals } from "../../_lib/pricing.js";
 
 const SUPABASE_ANON_KEY = "sb_publishable_BtphNzcv_YrDNwRul86J0g_DiCGznE1";
 
@@ -39,8 +40,8 @@ export async function onRequestPost({ request, env }) {
     }
   }
   for (const item of items) {
-    if (!item.id || !item.quantity) {
-      return badRequest("Cada producto necesita id y cantidad");
+    if (!item.id || !Number.isInteger(item.quantity) || item.quantity < 1) {
+      return badRequest("Cada producto necesita id y una cantidad válida");
     }
   }
 
@@ -60,38 +61,39 @@ export async function onRequestPost({ request, env }) {
   const ids = [...new Set(items.map((i) => i.id))];
   if (ids.some((id) => !uuidRe.test(id))) return badRequest("Id de producto inválido");
   const prodRes = await fetch(
-    `${env.SUPABASE_URL}/rest/v1/megasafety_products?id=in.(${ids.join(",")})&select=id,name,brand,category_id,price,discount_percent`,
+    `${env.SUPABASE_URL}/rest/v1/megasafety_products?id=in.(${ids.join(",")})&select=id,name,brand,category_id,price,discount_percent,iva_percent,wholesale_price,wholesale_min_qty`,
     { headers: { apikey: env.SUPABASE_SERVICE_ROLE_KEY, Authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}` } }
   );
   if (!prodRes.ok) return badRequest("No se pudo verificar el catálogo");
   const products = await prodRes.json();
   const byId = Object.fromEntries(products.map((p) => [p.id, p]));
 
+  // Different colors/tallas of the same product are separate lines but count
+  // together towards its wholesale minimum.
+  const qtyByProduct = {};
+  for (const item of items) qtyByProduct[item.id] = (qtyByProduct[item.id] || 0) + item.quantity;
+
   const itemRows = [];
-  let subtotal = 0;
   for (const item of items) {
     const p = byId[item.id];
     if (!p || p.price == null) {
       return badRequest("Uno de los productos ya no tiene precio disponible. Vuelve a intentarlo desde el catálogo.");
     }
-    const unitPrice = p.discount_percent > 0 ? Math.round(p.price * (1 - p.discount_percent / 100)) : p.price;
-    subtotal += unitPrice * item.quantity;
     itemRows.push({
       category_id: p.category_id,
       product_name: p.name,
       brand: p.brand || null,
       quantity: item.quantity,
       variant: item.variant || null,
-      unit_price: unitPrice,
+      unit_price: unitNet(p, qtyByProduct[item.id]),
+      iva_percent: ivaOf(p),
     });
   }
+  const { subtotal, iva, total } = totals(itemRows);
   const MIN_PURCHASE = 15000;
   if (subtotal < MIN_PURCHASE) {
     return badRequest(`La compra mínima es de $${MIN_PURCHASE.toLocaleString("es-CL")}`);
   }
-
-  const iva = Math.round(subtotal * 0.19);
-  const total = subtotal + iva;
 
   const quotePayload = {
     razon_social: empresa.razon_social,

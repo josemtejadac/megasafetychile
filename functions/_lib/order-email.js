@@ -1,4 +1,5 @@
 import { buildInvoicePdf, bytesToBase64 } from "./pdf.js";
+import { ivaLabel } from "./pricing.js";
 
 const LOGO_URL_PATH = "/assets/img/logo-email.png";
 const LOGO_PDF_PATH = "/assets/img/logo-pdf.jpg";
@@ -112,7 +113,7 @@ export function buildQuoteSentEmailHtml(quote, items, origin) {
 
         <table style="width:100%;margin-bottom:24px;">
           <tr><td style="padding:2px 12px;text-align:right;color:#4a5468;font-size:13px;">Subtotal</td><td style="padding:2px 12px;text-align:right;color:#10141c;font-size:13px;width:120px;">${money(quote.subtotal)}</td></tr>
-          <tr><td style="padding:2px 12px;text-align:right;color:#4a5468;font-size:13px;">IVA (19%)</td><td style="padding:2px 12px;text-align:right;color:#10141c;font-size:13px;">${money(quote.iva)}</td></tr>
+          <tr><td style="padding:2px 12px;text-align:right;color:#4a5468;font-size:13px;">${ivaLabel(items)}</td><td style="padding:2px 12px;text-align:right;color:#10141c;font-size:13px;">${money(quote.iva)}</td></tr>
           <tr><td style="padding:6px 12px;text-align:right;color:#4a5468;font-size:14px;">Total</td><td style="padding:6px 12px;text-align:right;font-weight:800;color:#0b1f3a;font-size:18px;">${money(quote.total)}</td></tr>
         </table>
 

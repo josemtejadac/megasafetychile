@@ -38,7 +38,7 @@
   const track = document.getElementById("featured-track");
   if (!track) return;
 
-  const baseUrl = `${SUPABASE_URL}/rest/v1/megasafety_products?select=id,sku,name,brand,image_url,price,discount_percent,category_id&active=eq.true&image_url=not.is.null`;
+  const baseUrl = `${SUPABASE_URL}/rest/v1/megasafety_products?select=id,sku,name,brand,image_url,price,discount_percent,iva_percent,wholesale_price,wholesale_min_qty,category_id&active=eq.true&image_url=not.is.null`;
   const headers = { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${SUPABASE_ANON_KEY}` };
 
   // Admin-curated picks (is_featured) first, then the products customers
@@ -90,14 +90,17 @@
     track.innerHTML = products
       .map((p) => {
         const hasDiscount = p.price != null && p.discount_percent > 0;
-        const discounted = hasDiscount ? Math.round(p.price * (1 - p.discount_percent / 100)) : null;
+        const retail = MSPricing.retailNet(p);
+        const wholesale = MSPricing.hasWholesale(p)
+          ? `<span style="display:block; font-size:0.74rem; font-weight:600; color:#7a5300;">$${p.wholesale_price.toLocaleString("es-CL")} c/u desde ${p.wholesale_min_qty}</span>`
+          : "";
         const priceHtml = hasDiscount
           ? `<div style="display:flex; align-items:baseline; gap:6px; flex-wrap:wrap;">
-               <span style="font-size:0.78rem; color:var(--ink-soft); text-decoration:line-through;">$${Number(p.price).toLocaleString("es-CL")}</span>
-               <span style="font-size:1.05rem; color:var(--red); font-weight:800; font-family:var(--font-head);">$${discounted.toLocaleString("es-CL")}</span>
-             </div>`
+               <span style="font-size:0.78rem; color:var(--ink-soft); text-decoration:line-through;">$${p.price.toLocaleString("es-CL")}</span>
+               <span style="font-size:1.05rem; color:var(--red); font-weight:800; font-family:var(--font-head);">$${retail.toLocaleString("es-CL")}</span>
+             </div>${wholesale}`
           : p.price != null
-            ? `<p style="font-size:1.05rem; color:var(--navy); font-weight:800; font-family:var(--font-head); margin:0;">$${Number(p.price).toLocaleString("es-CL")}</p>`
+            ? `<p style="font-size:1.05rem; color:var(--navy); font-weight:800; font-family:var(--font-head); margin:0;">$${retail.toLocaleString("es-CL")} <span style="font-family:var(--font-body); font-size:0.68rem; font-weight:500; color:var(--ink-soft);">${MSPricing.ivaOf(p) > 0 ? "+ IVA" : "Exento de IVA"}</span></p>${wholesale}`
             : `<p style="font-size:0.84rem; color:var(--ink-soft); font-weight:600; margin:0;">Precio a cotizar</p>`;
         return `
         <div class="featured-card" style="scroll-snap-align:start; flex:0 0 232px; width:232px; height:372px; background:#fff; border:1px solid #e3e7ee; border-radius:14px; padding:16px; display:flex; flex-direction:column; gap:7px; box-shadow:0 6px 18px -8px rgba(11,31,58,0.18); position:relative;">

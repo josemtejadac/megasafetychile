@@ -9,9 +9,9 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="styles.css?v=36">
-<link rel="stylesheet" href="compra-empresa.css?v=36">
-<link rel="stylesheet" href="admin.css?v=36">
+<link rel="stylesheet" href="styles.css?v=37">
+<link rel="stylesheet" href="compra-empresa.css?v=37">
+<link rel="stylesheet" href="admin.css?v=37">
 </head>
 <body>
 
@@ -354,7 +354,7 @@
           <p class="admin-subtitle">Vendedores con acceso al panel y su % de comisión</p>
         </div>
       </div>
-      <p class="admin-help">Crea la cuenta del trabajador directamente aquí — solo necesita su RUT y una contraseña para iniciar sesión, no usa correo. Solo tú (admin) puedes crear, editar o eliminar trabajadores; ellos no ven esta sección ni pueden tocar productos.</p>
+      <p class="admin-help">Crea la cuenta del trabajador directamente aquí — solo necesita su RUT y una contraseña para iniciar sesión, no usa correo. Solo tú (admin) puedes crear, editar o eliminar trabajadores. En la columna <strong>Permisos</strong> marcas o desmarcas qué más puede hacer cada uno; se guarda al instante. Nadie más que una cuenta admin puede dar o quitar permisos.</p>
       <form id="staff-form" class="quote-form" style="padding:0; margin-bottom:28px; max-width:600px;">
         <div class="form-row">
           <label>RUT (para iniciar sesión) *<input type="text" name="rut" placeholder="12345678-9" required></label>
@@ -390,6 +390,7 @@
               <th>Comisión %</th>
               <th>Vendido (periodo actual)</th>
               <th>Comisión (periodo actual)</th>
+              <th>Permisos</th>
               <th>Activo</th>
               <th></th>
             </tr>
@@ -444,7 +445,7 @@
   </div>
   <form id="product-form" class="quote-form">
     <input type="hidden" name="id">
-    <div class="photo-field">
+    <div class="photo-field photo-field--stacked">
       <p style="margin:0 0 4px; font-size:0.85rem; font-weight:600; color:var(--navy);">Fotos del producto (máx. 5)</p>
       <p class="admin-help" style="margin:0 0 10px;">La foto marcada <strong>"★ Se ve primero"</strong> es la que aparece en la tienda y en el inicio. Para cambiarla, presiona <strong>"★ Poner primera"</strong> bajo la foto que quieras. Con ◀ ▶ ordenas el resto. Se guarda al instante.</p>
       <div id="photo-gallery" style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:10px;"></div>
@@ -496,9 +497,30 @@
     </label>
     <label>Descripción<textarea name="description" rows="3"></textarea></label>
     <label>Certificaciones (separadas por coma)<input type="text" name="certifications" placeholder="ANSI Z89.1, EN 388"></label>
-    <label>Precio CLP (vacío = "Solicitar cotización")<input type="number" name="price" id="price-input" min="0" step="1"></label>
-    <label>Descuento % (0 = sin oferta)<input type="number" name="discount_percent" id="discount-input" min="0" max="90" step="1" value="0"></label>
-    <p class="admin-help" id="discount-preview" style="margin-top:-8px;"></p>
+    <fieldset class="price-box">
+      <legend>Precios</legend>
+      <p class="admin-help">Escribe el precio <strong>neto</strong> y el IVA se suma solo. Si lo que tienes es el precio final, escríbelo en "Con IVA" y el neto se calcula solo. El cliente ve el neto y el IVA se agrega en el carrito. Déjalo vacío para que diga "Solicitar cotización".</p>
+      <label class="price-iva">IVA %<input type="text" inputmode="decimal" name="iva_percent" id="iva-input" value="19" autocomplete="off"></label>
+      <p class="price-box-title">Precio minorista <span>(por unidad)</span></p>
+      <div class="price-pair">
+        <label>Neto (sin IVA)<input type="text" inputmode="numeric" name="price" id="price-input" autocomplete="off" placeholder="Ej. 3.990"></label>
+        <label>Con IVA<input type="text" inputmode="numeric" id="price-gross-input" autocomplete="off" placeholder="Se calcula solo"></label>
+      </div>
+      <label class="checkbox-row"><input type="checkbox" name="has_wholesale" id="wholesale-toggle"> También tiene precio mayorista / distribuidor</label>
+      <div id="wholesale-fields" hidden>
+        <p class="price-box-title">Precio mayorista <span>(por unidad)</span></p>
+        <div class="price-pair">
+          <label>Neto (sin IVA)<input type="text" inputmode="numeric" name="wholesale_price" id="wholesale-price-input" autocomplete="off" placeholder="Ej. 3.200"></label>
+          <label>Con IVA<input type="text" inputmode="numeric" id="wholesale-gross-input" autocomplete="off" placeholder="Se calcula solo"></label>
+        </div>
+        <label>¿Desde cuántas unidades?<input type="text" inputmode="numeric" name="wholesale_min_qty" id="wholesale-min-input" autocomplete="off" placeholder="Ej. 10"></label>
+        <div class="price-qty-chips" id="wholesale-min-chips">
+          <button type="button" data-qty="6">6</button><button type="button" data-qty="10">10</button><button type="button" data-qty="12">12</button><button type="button" data-qty="20">20</button><button type="button" data-qty="50">50</button><button type="button" data-qty="100">100</button>
+        </div>
+      </div>
+      <label>Descuento % sobre el precio minorista (0 = sin oferta)<input type="number" name="discount_percent" id="discount-input" min="0" max="90" step="1" value="0"></label>
+      <div class="price-preview" id="price-preview" hidden></div>
+    </fieldset>
     <label>Orden<input type="number" name="sort_order" value="0"></label>
     <label class="checkbox-row"><input type="checkbox" name="active" checked> Activo (visible en el sitio)</label>
     <label class="checkbox-row"><input type="checkbox" name="is_featured"> Destacar en portada (carrusel "Productos destacados" — también aparece ahí si tiene descuento)</label>
@@ -619,6 +641,7 @@
 </aside>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
-<script src="admin.js?v=36"></script>
+<script src="pricing.js?v=37"></script>
+<script src="admin.js?v=37"></script>
 </body>
 </html>

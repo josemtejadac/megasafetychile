@@ -1,5 +1,5 @@
 // Admin-only: permanently deletes a quote and its items.
-const SUPABASE_ANON_KEY = "sb_publishable_BtphNzcv_YrDNwRul86J0g_DiCGznE1";
+import { requirePermission, forbidden } from "../../_lib/staff-auth.js";
 
 const sbHeaders = (env, extra = {}) => ({
   apikey: env.SUPABASE_SERVICE_ROLE_KEY,
@@ -8,30 +8,8 @@ const sbHeaders = (env, extra = {}) => ({
   ...extra,
 });
 
-async function requireAdmin(request, env) {
-  const authHeader = request.headers.get("Authorization") || "";
-  const token = authHeader.replace(/^Bearer\s+/i, "");
-  if (!token) return null;
-
-  const userRes = await fetch(`${env.SUPABASE_URL}/auth/v1/user`, {
-    headers: { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${token}` },
-  });
-  if (!userRes.ok) return null;
-  const user = await userRes.json();
-
-  const adminRes = await fetch(
-    `${env.SUPABASE_URL}/rest/v1/megasafety_admins?user_id=eq.${user.id}&role=eq.admin&select=user_id`,
-    { headers: sbHeaders(env) }
-  );
-  const rows = await adminRes.json();
-  return Array.isArray(rows) && rows.length ? user : null;
-}
-
 export async function onRequestPost({ request, env }) {
-  const caller = await requireAdmin(request, env);
-  if (!caller) {
-    return new Response(JSON.stringify({ ok: false, error: "No autorizado" }), { status: 403 });
-  }
+  if (!(await requirePermission(request, env, "eliminar_cotizaciones"))) return forbidden();
 
   const { quote_id } = await request.json().catch(() => ({}));
   if (!quote_id) {

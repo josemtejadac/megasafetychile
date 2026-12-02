@@ -1,38 +1,10 @@
 // Sube una imagen de producto a Supabase Storage y actualiza megasafety_products.image_url.
 // Autenticación: valida el access_token de la sesión Supabase del admin logueado
 // (no un secreto fijo) — así el frontend nunca necesita guardar una clave.
-const SUPABASE_ANON_KEY = "sb_publishable_BtphNzcv_YrDNwRul86J0g_DiCGznE1";
+import { requirePermission, forbidden } from "../../_lib/staff-auth.js";
 
 export async function onRequestPost({ request, env }) {
-  const authHeader = request.headers.get("Authorization") || "";
-  const token = authHeader.replace(/^Bearer\s+/i, "");
-  if (!token) {
-    return new Response(JSON.stringify({ ok: false, error: "No autorizado" }), { status: 401 });
-  }
-
-  const userRes = await fetch(`${env.SUPABASE_URL}/auth/v1/user`, {
-    headers: { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${token}` },
-  });
-  if (!userRes.ok) {
-    return new Response(JSON.stringify({ ok: false, error: "Sesión inválida" }), { status: 401 });
-  }
-  const user = await userRes.json();
-
-  const adminRes = await fetch(
-    `${env.SUPABASE_URL}/rest/v1/megasafety_admins?user_id=eq.${user.id}&select=user_id`,
-    {
-      headers: {
-        apikey: env.SUPABASE_SERVICE_ROLE_KEY,
-        Authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`,
-      },
-    }
-  );
-  const adminRows = await adminRes.json();
-  if (!Array.isArray(adminRows) || adminRows.length === 0) {
-    return new Response(JSON.stringify({ ok: false, error: "No tienes permisos de administrador" }), {
-      status: 403,
-    });
-  }
+  if (!(await requirePermission(request, env, "productos"))) return forbidden();
 
   const form = await request.formData();
   const file = form.get("file");

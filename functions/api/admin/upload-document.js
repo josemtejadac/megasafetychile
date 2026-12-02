@@ -1,32 +1,11 @@
 // Sube un PDF (ficha técnica o registro ISP) de un producto a Supabase
 // Storage y actualiza la columna correspondiente en megasafety_products.
 // Mismo patrón de auth que upload-image.js.
-const SUPABASE_ANON_KEY = "sb_publishable_BtphNzcv_YrDNwRul86J0g_DiCGznE1";
+import { requirePermission, forbidden } from "../../_lib/staff-auth.js";
 const FIELD_BY_TYPE = { ficha_tecnica: "ficha_tecnica_url", registro_isp: "registro_isp_url" };
 
 export async function onRequestPost({ request, env }) {
-  const authHeader = request.headers.get("Authorization") || "";
-  const token = authHeader.replace(/^Bearer\s+/i, "");
-  if (!token) {
-    return new Response(JSON.stringify({ ok: false, error: "No autorizado" }), { status: 401 });
-  }
-
-  const userRes = await fetch(`${env.SUPABASE_URL}/auth/v1/user`, {
-    headers: { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${token}` },
-  });
-  if (!userRes.ok) {
-    return new Response(JSON.stringify({ ok: false, error: "Sesión inválida" }), { status: 401 });
-  }
-  const user = await userRes.json();
-
-  const adminRes = await fetch(
-    `${env.SUPABASE_URL}/rest/v1/megasafety_admins?user_id=eq.${user.id}&select=user_id`,
-    { headers: { apikey: env.SUPABASE_SERVICE_ROLE_KEY, Authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}` } }
-  );
-  const adminRows = await adminRes.json();
-  if (!Array.isArray(adminRows) || adminRows.length === 0) {
-    return new Response(JSON.stringify({ ok: false, error: "No tienes permisos de administrador" }), { status: 403 });
-  }
+  if (!(await requirePermission(request, env, "productos"))) return forbidden();
 
   const form = await request.formData();
   const file = form.get("file");
